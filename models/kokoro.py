@@ -1,125 +1,89 @@
-import torch
+import json
+import os
+from pathlib import Path
+
 import numpy as np
 import onnxruntime as ort
+from misaki import en, espeak
 
-TOKEN_LIMIT = 510
+ROOT = Path(__file__).parent.parent
 SAMPLE_RATE = 24_000
+MAX_PHONEMES = 400  # the model takes 510, but voices start to rush above 400
+
+# US female, US male, UK female, UK male, each with the best voices first
+VOICES = [
+    'af_heart', 'af_bella', 'af_nicole', 'af_aoede', 'af_kore', 'af_sarah', 'af_alloy', 'af_nova', 'af_sky',
+    'af_jessica', 'af_river',
+    'am_fenrir', 'am_michael', 'am_puck', 'am_echo', 'am_eric', 'am_liam', 'am_onyx', 'am_santa', 'am_adam',
+    'bf_emma', 'bf_isabella', 'bf_alice', 'bf_lily',
+    'bm_fable', 'bm_george', 'bm_lewis', 'bm_daniel',
+]  # fmt: skip
+
+
+def split_phonemes(parts: list[str]) -> list[str]:
+    """Join words into chunks of at most MAX_PHONEMES, cut after a sentence, a clause, or a word."""
+    chunks, start = [], 0
+    while start < len(parts):
+        end = start + 1
+        size = len(parts[start])
+        while end < len(parts) and size + len(parts[end]) <= MAX_PHONEMES:
+            size += len(parts[end])
+            end += 1
+        if end < len(parts):
+            for marks in ('.!?…', ':;', ',—'):
+                cut = next((i for i in range(end, start, -1) if parts[i - 1].strip() in tuple(marks)), None)
+                if cut:
+                    end = cut
+                    break
+        chunks.append(''.join(parts[start:end]).strip()[:MAX_PHONEMES])
+        start = end
+    return [chunk for chunk in chunks if chunk]
 
 
 class Kokoro:
-    def __init__(self, model_path: str, style_vector_path: str, tokenizer, lang: str = 'en-us') -> None:
-        """
-        Initializes the ONNXInference class.
+    """Kokoro-82M v1.0 text to speech for English.
 
-        Args:
-            model_path (str): Path to the ONNX model file.
-            style_vector_path (str): Path to the style vector file.
-            lang (str): Language code for the tokenizer.
-        """
-        self.sess = ort.InferenceSession(model_path)
-        self.style_vector_path = style_vector_path
-        self.tokenizer = tokenizer
-        self.lang = lang
+    Args:
+        model_path: ONNX file. The README has the download links.
+    """
 
-    def preprocess(self, text):
-        """
-        Converts input text to tokenized numerical IDs and loads the style vector.
+    def __init__(self, model_path: str | Path = ROOT / 'weights/kokoro-v1.0-quant.onnx') -> None:
+        options = ort.SessionOptions()
+        # Hugging Face Spaces set CPU_CORES. ONNX Runtime would count all cores of the host machine.
+        options.intra_op_num_threads = int(os.getenv('CPU_CORES', '0'))
+        self.session = ort.InferenceSession(model_path, options, providers=['CPUExecutionProvider'])
 
-        Args:
-            text (str): Input text to preprocess.
+        with open(ROOT / 'models/tokenizer.json', encoding='utf-8') as f:
+            self.vocab = json.load(f)['model']['vocab']
 
-        Returns:
-            tuple: Tokenized input and corresponding style vector.
-        """
-        # Convert text to phonemes and tokenize
-        phonemes = self.tokenizer.phonemize(text, lang=self.lang)
-        tokenized_phonemes = self.tokenizer.tokenize(phonemes)
+        self.g2p = {
+            accent: en.G2P(british=accent == 'b', fallback=espeak.EspeakFallback(british=accent == 'b'), unk='')
+            for accent in 'ab'
+        }
 
-        if not tokenized_phonemes:
-            raise ValueError("No tokens found after tokenization")
+    def phonemize(self, text: str, voice: str) -> list[str]:
+        """Convert text to phoneme chunks, in the accent of the voice."""
+        _, tokens = self.g2p[voice[0]](text)
+        return split_phonemes([(token.phonemes or '') + token.whitespace for token in tokens])
 
-        style_vector = torch.load(self.style_vector_path, weights_only=True)
+    def generate_audio(self, text: str, voice: str = 'af_heart', speed: float = 1.0) -> tuple[np.ndarray, int]:
+        """Return the speech as float32 samples, and the sample rate."""
+        if voice not in VOICES:
+            raise ValueError(f'Unknown voice: {voice}')
+        if not speed > 0:  # also catches NaN
+            raise ValueError('The speed must be above 0.')
+        chunks = self.phonemize(text, voice)
+        if not chunks:
+            raise ValueError('There is no text to read.')
 
-        if len(tokenized_phonemes) > TOKEN_LIMIT:
-            token_chunks = self.split_into_chunks(tokenized_phonemes)
-
-            tokens_list = []
-            styles_list = []
-
-            for chunk in token_chunks:
-                token_chunk = [[0, *chunk, 0]]
-                style_chunk = style_vector[len(chunk)].numpy()
-
-                tokens_list.append(token_chunk)
-                styles_list.append(style_chunk)
-
-            return tokens_list, styles_list
-
-        style_vector = style_vector[len(tokenized_phonemes)].numpy()
-        tokenized_phonemes = [[0, *tokenized_phonemes, 0]]
-
-        return tokenized_phonemes, style_vector
-
-    @staticmethod
-    def split_into_chunks(tokens):
-        """
-        Splits a list of tokens into chunks of size TOKEN_LIMIT.
-
-        Args:
-            tokens (list): List of tokens to split.
-
-        Returns:
-            list: List of token chunks.
-        """
-        tokens_chunks = []
-        for i in range(0, len(tokens), TOKEN_LIMIT):
-            tokens_chunks.append(tokens[i:i+TOKEN_LIMIT])
-        return tokens_chunks
-
-    def infer(self, tokens, style_vector, speed=1.0):
-        """
-        Runs inference using the ONNX model.
-
-        Args:
-            tokens (list): Tokenized input for the model.
-            style_vector (numpy.ndarray): Style vector for the model.
-            speed (float): Speed parameter for inference.
-
-        Returns:
-            numpy.ndarray: Generated audio data.
-        """
-        # Perform inference
-        audio = self.sess.run(
-            None,
-            {
-                'tokens': tokens,
-                'style': style_vector,
+        styles = np.fromfile(ROOT / f'voices/{voice}.bin', dtype=np.float32).reshape(-1, 1, 256)
+        audio = []
+        for chunk in chunks:
+            ids = [self.vocab[p] for p in chunk if p in self.vocab]
+            inputs = {
+                'input_ids': np.array([[0, *ids, 0]], dtype=np.int64),
+                'style': styles[len(ids) - 1],
                 'speed': np.array([speed], dtype=np.float32),
             }
-        )[0]
-        return audio
-
-    def generate_audio(self, text,  speed=1.0):
-        """
-        Full pipeline: preprocess, infer, and save the generated audio.
-
-        Args:
-            text (str): Input text to generate audio from.
-            speed (float): Speed parameter for inference.
-        """
-        # Preprocess text
-        tokenized_data, styles_data = self.preprocess(text)
-
-        audio_segments = []
-        if len(tokenized_data) > 1:  # list of token chunks
-            for token_chunk, style_chunk in zip(tokenized_data, styles_data):
-                audio = self.infer(token_chunk, style_chunk, speed=speed)
-                audio_segments.append(audio)
-        else:  # single token less than input limit
-            # Run inference
-            audio = self.infer(tokenized_data, styles_data, speed=speed)
-            audio_segments.append(audio)
-
-        full_audio = np.concatenate(audio_segments)
-
-        return full_audio, SAMPLE_RATE
+            audio.append(self.session.run(None, inputs)[0].squeeze())
+        return np.concatenate(audio), SAMPLE_RATE

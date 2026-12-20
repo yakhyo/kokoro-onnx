@@ -1,119 +1,94 @@
-# Kokoro-82M ONNX Runtime Inference | Gradio Demo
+# Kokoro-82M Text to Speech with ONNX Runtime
 
-[![Hugging Face Space](https://img.shields.io/badge/🤗%20HuggingFace-Space-blue)](https://huggingface.co/spaces/yakhyo/kokoro-82m)
+[![Hugging Face Space](https://img.shields.io/badge/🤗%20Hugging%20Face-Live%20demo-blue)](https://huggingface.co/spaces/yakhyo/kokoro-onnx)
+[![GitHub Stars](https://img.shields.io/github/stars/yakhyo/kokoro-onnx)](https://github.com/yakhyo/kokoro-onnx/stargazers)
+[![License](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-![Downloads](https://img.shields.io/github/downloads/yakhyo/kokoro-82m-onnx/total)
-[![GitHub Repo stars](https://img.shields.io/github/stars/yakhyo/kokoro-82m-onnx)](https://github.com/yakhyo/kokoro-82m-onnx/stargazers)
-[![GitHub Repository](https://img.shields.io/badge/GitHub-Repository-blue?logo=github)](https://github.com/yakhyo/kokoro-82m-onnx)
+Turn English text into speech with [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M) v1.0. It runs on a CPU and does not need PyTorch.
 
-This repository contains minimal code and resources for inference using the **Kokoro-82M** model. The repository supports inference using **ONNX Runtime** and uses optimized ONNX weights for inference.
+**[Try it in your browser](https://huggingface.co/spaces/yakhyo/kokoro-onnx)**
 
-<table>
-  <tr>
-    <td>Machine learning models rely on large datasets and complex algorithms to identify patterns and make predictions.</td>
-    <td>Did you know that honey never spoils? Archaeologists have found pots of honey in ancient Egyptian tombs that are over 3,000 years old and still edible!</td>
-  </tr>
-  <tr>
-    <td align="center">
-       <video controls autoplay loop src="https://github.com/user-attachments/assets/a8e9bfb7-777a-4b44-901c-c79c39c02c6f" ></video>
-    </td>
-    <td align="center">
-      <video controls autoplay loop src="https://github.com/user-attachments/assets/358723ad-c0ab-44a3-90cc-64d89c042c9a" ></video>
-    </td>
-  </tr>
-</table>
+<div align="center">
+  <img src="assets/gradio.png" width="100%" alt="Demo page with a text box, voice, speed and format settings, and an audio player">
+</div>
 
 ## Features
 
-- **ONNX Runtime Inference**: Kokoro-82M (v0_19) Minimal ONNX Runtime Inference code. It supports `en-us` and `en-gb`.
-- **Optimized ONNX Inference**: Mixed precision applied ONNX weights, faster inference and twice smaller in terms of size.
-
----
+- 28 English voices, 20 American and 8 British, each read with its own accent
+- Reads numbers, prices, times and years, such as `$10.50`, `9:45` and `1999`
+- Splits long text between sentences
+- Works from Python, the command line, or a web page
 
 ## Installation
 
-1. Clone the repository:
-
-   ```bash
-   git clone https://github.com/yakhyo/kokoro-82m.git
-   cd kokoro-82m
-   ```
-
-2. Install dependencies:
-
-   ```bash
-   pip install -r requirements.txt
-   ```
-
-3. Install `espeak` for text-to-speech functionality:
-   Linux:
-   ```bash
-   apt-get install espeak -y
-   ```
-
-## Docker
+You need Python 3.10, 3.11 or 3.12.
 
 ```bash
-docker build -t kokoro-docker . && docker run --rm -p 7860:7860 kokoro-docker
+git clone https://github.com/yakhyo/kokoro-onnx.git
+cd kokoro-onnx
+pip install -r requirements.txt
+curl -fL -o weights/kokoro-v1.0-quant.onnx https://github.com/yakhyo/kokoro-onnx/releases/download/weights/kokoro-v1.0-quant.onnx
 ```
 
-What this does:
-
-1. Builds the Docker image and tags it as `kokoro-docker`.
-2. Runs the container and maps port `7860` (container) to port `7860` (host).
-3. Automatically removes the container when it stops (`--rm`).
-
-Access your app at http://localhost:7860 once it's running.
-
----
+The last command downloads the default model. The voices are already in the [voices](voices) folder.
 
 ## Usage
 
-### Download ONNX Model
-
-- [kokoro-quant.onnx](https://github.com/yakhyo/kokoro-82m/releases/download/v0.0.1/kokoro-quant.onnx) by [@taylorchu](https://github.com/taylorchu)
-- [kokoro-v0_19.onnx](https://github.com/yakhyo/kokoro-82m/releases/download/v0.0.1/kokoro-v0_19.onnx) by [@hexgrad](https://huggingface.co/hexgrad/Kokoro-82M)
-
-| **Filename**        | **Description**                    | **Size** |
-| ------------------- | ---------------------------------- | -------- |
-| `kokoro-quant.onnx` | Mixed precision model (**faster**) | 169MB    |
-| `kokoro-v0_19.onnx` | Original model                     | 330MB    |
-
-### Jupyter Notebook Inference Example
-
-Run inference using the jupyter notebook:
-
-[example.ipynb](example.ipynb)
-
-### CLI Inference
-
-Specify input text and model weights in `inference.py` then run:
+### Command line
 
 ```bash
-python inference.py
+python main.py "Hello, how are you today?" --voice af_heart --speed 1.0 --output output.wav
 ```
 
-### Gradio App
+### Python
 
-Run below start Gradio App
+```python
+import soundfile as sf
+
+from models import Kokoro
+
+kokoro = Kokoro()
+audio, sample_rate = kokoro.generate_audio('It costs $10.50.', voice='bf_emma')
+sf.write('output.wav', audio, sample_rate)
+```
+
+Create `Kokoro()` once and reuse it, because loading it takes a few seconds. There is also a [notebook](example.ipynb).
+
+### Web page
 
 ```bash
 python app.py
 ```
 
-<div align="center">
-  <img src="assets/gradio.png" width="100%">
-</div>
+Then open http://localhost:7860. MP3 output needs `ffmpeg`.
 
+## Voices
 
+The best voices come first in each row.
+
+| Accent | Gender | Voices |
+| ------ | ------ | ------ |
+| American | Female | `af_heart`, `af_bella`, `af_nicole`, `af_aoede`, `af_kore`, `af_sarah`, `af_alloy`, `af_nova`, `af_sky`, `af_jessica`, `af_river` |
+| American | Male | `am_fenrir`, `am_michael`, `am_puck`, `am_echo`, `am_eric`, `am_liam`, `am_onyx`, `am_santa`, `am_adam` |
+| British | Female | `bf_emma`, `bf_isabella`, `bf_alice`, `bf_lily` |
+| British | Male | `bm_fable`, `bm_george`, `bm_lewis`, `bm_daniel` |
+
+The order follows the [grades from the model author](https://huggingface.co/hexgrad/Kokoro-82M/blob/main/VOICES.md).
+
+## Models
+
+Put the models in the `weights` folder. The models and the voices come from [onnx-community/Kokoro-82M-v1.0-ONNX](https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/tree/1939ad2a8e416c0acfeecc08a694d14ef25f2231).
+
+| Model | Size | How to use it |
+| ----- | ---- | ------------- |
+| [kokoro-v1.0-quant.onnx](https://github.com/yakhyo/kokoro-onnx/releases/download/weights/kokoro-v1.0-quant.onnx), 8-bit (default) | 92 MB | `Kokoro()` |
+| [kokoro-v1.0.onnx](https://github.com/yakhyo/kokoro-onnx/releases/download/weights/kokoro-v1.0.onnx), full precision | 326 MB | `Kokoro('weights/kokoro-v1.0.onnx')` |
 
 ## License
 
-This project is licensed under the [MIT License](LICENSE).
-
-Model weights licensed under the [Apache 2.0](#license)
-
+The code is under the [MIT License](LICENSE). The Kokoro-82M model is under the [Apache 2.0 License](https://huggingface.co/hexgrad/Kokoro-82M).
 
 ## Acknowledgments
 
-- https://huggingface.co/hexgrad/Kokoro-82M
+- [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M) and [misaki](https://github.com/hexgrad/misaki) by hexgrad
+- [ONNX models](https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX) by onnx-community

@@ -1,2 +1,3 @@
-from .kokoro import Kokoro
-from .tokenizer import Tokenizer
+from .kokoro import VOICES, Kokoro
+
+__all__ = ['VOICES', 'Kokoro']
