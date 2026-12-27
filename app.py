@@ -103,7 +103,7 @@ html:has(body.dark) { color-scheme: dark }
 # Room for the Hugging Face badge. It is here because Gradio changes rules for body inside @media in CSS
 HEAD = """
 <style>
-@media (min-width: 801px) { body:has(#huggingface-space-header) #about { margin-right: 256px !important } }
+@media (min-width: 801px) { body:has(#huggingface-space-header) #about { margin-right: 320px !important } }
 @media (max-width: 800px) { body:has(#huggingface-space-header) #top { margin-top: 48px } }
 </style>
 """
