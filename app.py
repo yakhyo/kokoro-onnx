@@ -1,16 +1,88 @@
+import json
+import os
+from datetime import datetime, timezone
+from pathlib import Path
+from threading import Lock
+
 import gradio as gr
 import numpy as np
 
 from models import VOICES, Kokoro
 
 MAX_CHARS = 1000
+# A folder that outlives restarts, like a mounted bucket. Each day gets a folder, and each speech adds a line to its
+# usage file, with the text unless it is an example. Without it nothing is kept and the info box does not mention it
+USAGE = os.environ.get('KOKORO_USAGE')
+USAGE_LOCK = Lock()
+TEXT_NOTE = 'Text you send may be kept for a while to check the results, then deleted. Examples are not saved.'
 GROUPS = {'af': 'US, female', 'am': 'US, male', 'bf': 'UK, female', 'bm': 'UK, male'}
 VOICE_NAMES = {v: f'{v[3:].title()} ({GROUPS[v[:2]]})' for v in VOICES}
+# The GitHub mark from Octicons
+GITHUB_ICON = """<svg viewBox="0 0 16 16" aria-hidden="true">
+<path fill="currentColor" d="M8 0c4.42 0 8 3.58 8 8a8.013 8.013 0 0
+1-5.45 7.59c-.4.08-.55-.17-.55-.38 0-.27.01-1.13.01-2.2 0-.75-.25-1.23-.54-1.48 1.78-.2 3.65-.88 3.65-3.95
+0-.88-.31-1.59-.82-2.15.08-.2.36-1.02-.08-2.12 0 0-.67-.22-2.2.82-.64-.18-1.32-.27-2-.27-.68 0-1.36.09-2
+.27-1.53-1.03-2.2-.82 -2.2-.82-.44 1.1-.16 1.92-.08 2.12-.51.56-.82 1.28-.82 2.15 0 3.06 1.86 3.75 3.64
+3.95-.23.2-.44.55-.51 1.07-.46.21-1.61.55 -2.33-.66-.15-.24-.6-.83-1.23-.82-.67.01-.27.38.01.53.34.19.73.9.82
+1.13.16.45.68 1.31 2.69.94 0 .67.01 1.3.01 1.49 0 .21-.15.45-.55.38A7.995 7.995 0 0 1 0 8c0-4.42 3.58-8
+8-8Z"/></svg>"""
+TITLE = f"""
+<h2><a href="https://github.com/yakhyo" target="_blank" rel="noopener">Kokoro TTS</a></h2>
+<a href="https://github.com/yakhyo/kokoro-onnx" target="_blank" rel="noopener">
+{GITHUB_ICON}github.com/yakhyo/kokoro-onnx</a>
+"""
+ABOUT = f"""
+<button type="button" aria-label="About this demo">i</button>
+<div><section>
+<strong>About this demo</strong>
+<p>Type English text, pick a voice, and listen. Kokoro-82M v1.0 runs with ONNX Runtime.</p>
+{f'<p>{TEXT_NOTE}</p>' if USAGE else ''}
+<p><a href="https://huggingface.co/hexgrad/Kokoro-82M" target="_blank" rel="noopener">Model</a> ·
+<a href="https://github.com/yakhyo/kokoro-onnx" target="_blank" rel="noopener">Code</a></p>
+</section></div>
+"""
+# The header is the one of the UniFace demo. Gradio has no switch, so the Dark checkbox is drawn as one
+THEME = gr.themes.Default().set(block_info_text_color='*neutral_600')
 CSS = """
+#top { align-items: center }
+#dark .block { padding: 4px 0; border: 0; background: none }
+#title .html-container, #about .html-container { padding: 0; overflow: visible }
+#title h2 { margin: 0; font-size: var(--text-xl); font-weight: 600; line-height: 1.3 }
+#title a { color: inherit; text-decoration: none }
+#title a:hover { text-decoration: underline }
+#title h2 + a { display: inline-flex; align-items: center; gap: 6px; margin-top: 2px; font-size: var(--text-sm);
+    color: var(--block-info-text-color) }
+#title svg { width: 14px; height: 14px }
+#about { position: relative; flex: none; width: auto; min-width: 0 !important; overflow: visible !important }
+#about button { display: block; position: relative; width: 18px; height: 18px; border: 1px solid currentColor;
+    border-radius: 50%; font-size: 11px; line-height: 1; color: var(--block-info-text-color) }
+#about button::after { content: ''; position: absolute; inset: -8px }  /* easier to tap */
+#about button + div { display: none; position: absolute; z-index: 100; top: 100%; right: 0; padding-top: 8px }
+#about:is(:hover, :focus-within) button + div { display: block }
+#about section { width: min(290px, 80vw); padding: 12px 14px; border: 1px solid var(--border-color-primary);
+    border-radius: 8px; background: var(--background-fill-primary); box-shadow: var(--shadow-drop-lg);
+    font-size: var(--text-sm) }
+#about p { margin: 8px 0 0 }
+#about a { color: var(--link-text-color); text-decoration: underline }
+#dark span { position: absolute; clip-path: inset(50%) }
+#dark input { width: 40px; height: 22px; padding: 1px; border: 1px solid #a1a1aa80; border-radius: 11px;
+    background: #a1a1aa30 }
+#dark input::before { content: ''; display: block; width: 18px; height: 18px; border-radius: 50%;
+    background: white url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2352525b' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='M8 12a4 4 0 1 0 8 0 4 4 0 1 0-8 0M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M6.3 17.7l-1.4 1.4M19.1 4.9l-1.4 1.4'/%3E%3C/svg%3E") center / 11px no-repeat }
+#dark input:checked::before { margin-left: 18px; background-color: black; background-size: 10px;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='white' stroke='white' stroke-width='2' stroke-linejoin='round'%3E%3Cpath d='M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z'/%3E%3C/svg%3E") }
+html:has(body.dark) { color-scheme: dark }
 #counter { margin: -20px 0 -14px; text-align: right; font-size: var(--text-sm); color: var(--body-text-color-subdued) }
 #speech { min-height: 184px }
 #examples :is(th, td) { padding: 10px 12px; text-align: left; vertical-align: top }
 @media (min-width: 640px) { #examples td:last-child { white-space: nowrap } }
+"""
+# Room for the Hugging Face badge. It is here because Gradio changes rules for body inside @media in CSS
+HEAD = """
+<style>
+@media (min-width: 801px) { body:has(#huggingface-space-header) #about { margin-right: 256px !important } }
+@media (max-width: 800px) { body:has(#huggingface-space-header) #top { margin-top: 48px } }
+</style>
 """
 HONEY = (
     'Did you know that honey never spoils? Archaeologists have found pots of honey in ancient Egyptian tombs '
@@ -25,23 +97,57 @@ EXAMPLES = [
     [LEARNING, 'am_michael'],
 ]
 
+SAMPLE_TEXTS = {example for example, _ in EXAMPLES}  # the text in the box when the page opens is one of them
+
 kokoro = Kokoro()
 
 
-def speak(text, voice, speed, audio_format):
+def count(request, text, voice, speed, audio_format):
+    """Add a line about one speech to today's usage file."""
+    if not USAGE:
+        return
+    now = datetime.now(timezone.utc)
+    example = text in SAMPLE_TEXTS
+    line = {
+        'time': now.isoformat(timespec='seconds'),
+        # app is this page, api is gradio_client or another client, mcp is an MCP client
+        'source': request.headers.get('x-gradio-user', 'other'),
+        'voice': voice,
+        'speed': speed,
+        'format': audio_format,
+        'chars': len(text),
+        'example': example,
+    }
+    if not example:
+        line['text'] = text
+    try:
+        folder = Path(USAGE, str(now.date()))
+        folder.mkdir(parents=True, exist_ok=True)
+        with USAGE_LOCK, open(folder / 'usage.jsonl', 'a') as file:
+            file.write(json.dumps(line, ensure_ascii=False) + '\n')
+    except OSError as e:  # the speech is still returned
+        print(f'Usage not saved: {e}')
+
+
+def speak(text, voice, speed, audio_format, request: gr.Request):
     if len(text) > MAX_CHARS:
         raise gr.Error(f'The text is too long. The limit is {MAX_CHARS} characters.')
     try:
         audio, sample_rate = kokoro.generate_audio(text, voice, speed)
     except ValueError as e:
         raise gr.Error(str(e)) from e
+    count(request, text, voice, speed, audio_format)
     return gr.Audio((sample_rate, (audio.clip(-1, 1) * 32767).astype(np.int16)), format=audio_format)
 
 
 with gr.Blocks(title='Kokoro TTS', delete_cache=(3600, 3600)) as demo:
-    gr.Markdown(
-        '## Kokoro TTS\nType English text, pick a voice, and listen. [GitHub](https://github.com/yakhyo/kokoro-onnx)'
-    )
+    with gr.Row(elem_id='top'):
+        gr.HTML(TITLE, elem_id='title', apply_default_css=False)
+        with gr.Column(scale=0, min_width=40, elem_id='dark'):
+            dark = gr.Checkbox(label='Dark', container=False)
+        gr.HTML(ABOUT, elem_id='about', apply_default_css=False)
+        dark.input(None, dark, js="(on) => { document.body.classList.toggle('dark', on) }")
+        demo.load(None, None, dark, js="() => document.body.classList.contains('dark')")
     with gr.Row():
         with gr.Column():
             text = gr.Textbox(HONEY, label='Text', lines=6, max_length=MAX_CHARS)
@@ -69,11 +175,19 @@ with gr.Blocks(title='Kokoro TTS', delete_cache=(3600, 3600)) as demo:
             )
 
     inputs = [text, voice, speed, audio_format]
-    gr.on([button.click, text.submit], speak, inputs, output, api_name='speak')
+    # API users never see the info box, so the API page says it too
+    gr.on(
+        [button.click, text.submit],
+        speak,
+        inputs,
+        output,
+        api_name='speak',
+        api_description=f'English text to speech. {TEXT_NOTE}' if USAGE else None,
+    )
     text.change(None, text, counter, js=f'text => `${{text.length}} / {MAX_CHARS}`')
     examples.click(
         lambda i: EXAMPLES[i], examples, [text, voice], show_progress='hidden', api_visibility='private'
     ).then(speak, inputs, output, api_visibility='private')
 
 if __name__ == '__main__':
-    demo.launch(css=CSS, footer_links=[])
+    demo.launch(theme=THEME, css=CSS, head=HEAD, footer_links=[])
